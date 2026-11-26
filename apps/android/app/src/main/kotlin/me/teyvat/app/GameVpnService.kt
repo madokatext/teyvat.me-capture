@@ -9,6 +9,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.drawable.Icon
@@ -36,7 +37,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
- * A VPN for the game alone: only [GAME_PACKAGE] is routed into the tunnel,
+ * A VPN for the game alone: only installed packages in [GAME_PACKAGES] are routed into the tunnel,
  * and the native forwarder sends its traffic on unchanged while copying the
  * game's KCP packets to the decoder (and, when Record capture is on, into a
  * pcap file in the app's files folder).
@@ -114,7 +115,23 @@ class GameVpnService : VpnService() {
             .addAddress("10.111.0.2", 32)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(VIRTUAL_DNS)
-            .addAllowedApplication(GAME_PACKAGE)
+        // addAllowedApplication throws for an absent package. Only installed
+        // editions belong in the allowlist; never establish an empty allowlist
+        // (Android would then route traffic from every app).
+        val allowedGames = GAME_PACKAGES.filter { gamePackage ->
+            try {
+                builder.addAllowedApplication(gamePackage)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
+        if (allowedGames.isEmpty()) {
+            Log.e(TAG, "No supported Genshin package installed")
+            NativeBridge.note("error", "No supported Genshin package installed")
+            stopVpn()
+            return
+        }
         if (ipv6) builder.addAddress(TUN_IPV6, 128).addRoute("::", 0)
         if (network != null) builder.setUnderlyingNetworks(arrayOf(network))
 
@@ -143,7 +160,7 @@ class GameVpnService : VpnService() {
         app.capture.setVpn(VpnState.On)
         NativeBridge.note("info", getString(R.string.event_started, gameDataLabel(app.capture.summary.value)))
         followCapture()
-        Log.i(TAG, "VPN up for $GAME_PACKAGE, ipv6=$ipv6, resolvers=$resolvers, recording=${pcap.isNotEmpty()}")
+        Log.i(TAG, "VPN up for $allowedGames, ipv6=$ipv6, resolvers=$resolvers, recording=${pcap.isNotEmpty()}")
     }
 
     /** Local JSONL export, independent of GOOD exports and pcap recording. */
@@ -348,6 +365,8 @@ class GameVpnService : VpnService() {
 
     companion object {
         const val GAME_PACKAGE = "com.miHoYo.GenshinImpact"
+        const val BILIBILI_GAME_PACKAGE = "com.miHoYo.ys.bilibili"
+        val GAME_PACKAGES = listOf(GAME_PACKAGE, BILIBILI_GAME_PACKAGE)
         const val ACTION_STOP = "me.teyvat.app.STOP"
         /** The forwarder's virtual resolver (`VIRTUAL_DNS` in android/native). */
         private const val VIRTUAL_DNS = "10.111.0.53"

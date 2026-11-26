@@ -24,6 +24,7 @@
          also Open Genshin. -->
     <queries>
         <package android:name="com.miHoYo.GenshinImpact" />
+        <package android:name="com.miHoYo.ys.bilibili" />
         <!-- Custom Tabs for the links. -->
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />

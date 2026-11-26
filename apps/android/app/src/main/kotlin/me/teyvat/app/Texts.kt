@@ -108,9 +108,17 @@ object Links {
     val trackerSite: String get() = trackerApi.removeSuffix("/api")
     val trackerHost: String get() = Uri.parse(trackerApi).host ?: trackerApi
 
-    fun gameLaunch(context: Context): Intent? = context.packageManager.getLaunchIntentForPackage(GAME_PACKAGE)
+    /** Prefer the official edition if both are installed; otherwise open Bilibili. */
+    fun gameLaunch(context: Context): Intent? = GameVpnService.GAME_PACKAGES.firstNotNullOfOrNull {
+        context.packageManager.getLaunchIntentForPackage(it)
+    }
 
     /** Android has no API to stop another app: its App info page has Force stop. */
-    fun gameAppInfo(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$GAME_PACKAGE"))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun gameAppInfo(context: Context): Intent? {
+        val gamePackage = GameVpnService.GAME_PACKAGES.firstOrNull {
+            context.packageManager.getLaunchIntentForPackage(it) != null
+        } ?: return null
+        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$gamePackage"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
 }
