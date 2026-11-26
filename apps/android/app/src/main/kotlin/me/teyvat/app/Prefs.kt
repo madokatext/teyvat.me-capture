@@ -93,6 +93,7 @@ data class Settings(
     val filters: ExportFilters = ExportFilters(),
     /** Game packets to a pcap for a bug report. Personal data, never uploaded. */
     val recordCapture: Boolean = false,
+    val autoExportGameCommands: Boolean = false,
     val lastAutoExport: SavedFile? = null,
     /** The last manual Save, for Open export folder when auto-export is off. */
     val lastSave: String? = null,
@@ -147,6 +148,7 @@ class Prefs(context: Context) {
             exportTree = store.getString("export_tree", null),
             filters = ExportFilters.fromJson(store.getString("filters", null)),
             recordCapture = store.getBoolean("record_capture", false),
+            autoExportGameCommands = store.getBoolean("auto_export_game_commands", false),
             lastAutoExport = last,
             lastSave = store.getString("last_save", null),
             trackerUpload = store.getBoolean("tracker_upload", true),
@@ -171,6 +173,7 @@ class Prefs(context: Context) {
             .putString("export_tree", s.exportTree)
             .putString("filters", s.filters.toJson())
             .putBoolean("record_capture", s.recordCapture)
+            .putBoolean("auto_export_game_commands", s.autoExportGameCommands)
             .putString(
                 "last_auto_export",
                 s.lastAutoExport?.let {

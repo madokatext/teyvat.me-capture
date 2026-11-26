@@ -137,15 +137,15 @@ object Exports {
     }
 
     /** A new file in the export folder: the chosen tree, or Download/Teyvat.me. */
-    fun createInFolder(context: Context, settings: Settings, name: String): Uri? {
+    fun createInFolder(context: Context, settings: Settings, name: String, mimeType: String = "application/json"): Uri? {
         val tree = settings.exportTree?.let(Uri::parse)
         if (tree != null) {
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            return DocumentsContract.createDocument(context.contentResolver, parent, "application/json", name)
+            return DocumentsContract.createDocument(context.contentResolver, parent, mimeType, name)
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
             put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER")
         }
         return context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

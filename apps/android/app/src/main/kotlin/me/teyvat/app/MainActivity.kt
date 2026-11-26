@@ -786,6 +786,10 @@ class MainActivity :
         prefs.update { it.copy(recordCapture = on) }
     }
 
+    override fun setAutoExportGameCommands(on: Boolean) {
+        prefs.update { it.copy(autoExportGameCommands = on) }
+    }
+
     companion object {
         const val ACTION_SHARE_GOOD = "me.teyvat.app.SHARE_GOOD"
         const val ACTION_START_CAPTURE = "me.teyvat.app.START_CAPTURE"

@@ -11,6 +11,8 @@
 //! screen and the notification) and [`Decoder::export`].
 
 use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -32,7 +34,7 @@ use teyvatme_core::player_data::{ExportSettings, LOGIN_COMPLETE_QUIET_MS, LoginP
 use teyvatme_core::recording;
 use teyvatme_core::wish::hub::{WishHub, take_wish_events};
 use teyvatme_game_data::AnimeGameData;
-use teyvatme_protocol::{GamePacket, GameSniffer, KeyState};
+use teyvatme_protocol::{GameCommand, GamePacket, GameSniffer, KeyState};
 
 use crate::wish::{WishSummary, Wishes};
 
@@ -201,7 +203,8 @@ pub struct Summary {
 enum Input {
     Packet(SystemTime, Vec<u8>),
     /// A VPN session began: traffic from here on is that capture's.
-    CaptureStarted,
+    CaptureStarted(Option<File>),
+    CaptureStopped,
     /// Answered once everything sent before it is decoded.
     #[cfg(test)]
     Flush(mpsc::Sender<()>),
@@ -535,8 +538,12 @@ impl Decoder {
         let _ = self.tx.lock().unwrap().send(Input::Packet(at, data));
     }
 
-    pub fn capture_started(&self) {
-        let _ = self.tx.lock().unwrap().send(Input::CaptureStarted);
+    pub fn capture_started(&self, command_log: Option<File>) {
+        let _ = self.tx.lock().unwrap().send(Input::CaptureStarted(command_log));
+    }
+
+    pub fn capture_stopped(&self) {
+        let _ = self.tx.lock().unwrap().send(Input::CaptureStopped);
     }
 
     /// An event from the app (an export, a capture start or stop).
@@ -823,6 +830,7 @@ fn run(rx: mpsc::Receiver<Input>, state: Arc<Mutex<State>>, wishes: &Wishes) {
     let mut generation = sniffer.session_generation();
     let mut stats = SnifferStats::default();
     let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut command_log: Option<BufWriter<File>> = None;
 
     loop {
         let input = match rx.recv_timeout(Duration::from_millis(COUNTS_EVERY_MS)) {
@@ -834,12 +842,16 @@ fn run(rx: mpsc::Receiver<Input>, state: Arc<Mutex<State>>, wishes: &Wishes) {
             Err(RecvTimeoutError::Disconnected) => return,
         };
         match input {
-            Input::CaptureStarted => {
+            Input::CaptureStarted(file) => {
+                command_log = file.map(BufWriter::new);
                 let mut state = state.lock().unwrap();
                 let now = now_ms();
                 state.restarted_mid_session = state.connection.is_some();
                 state.capture_started = Some(now);
                 state.capture_first_game_packet = None;
+            }
+            Input::CaptureStopped => {
+                command_log = None;
             }
             #[cfg(test)]
             Input::Flush(done) => {
@@ -868,12 +880,42 @@ fn run(rx: mpsc::Receiver<Input>, state: Arc<Mutex<State>>, wishes: &Wishes) {
                     &mut stats,
                 );
                 while let Ok(event) = events_rx.try_recv() {
+                    // Export before classification: unknown commands are valuable too.
+                    if let SnifferEvent::Packet(GamePacket::Commands(commands), _) = &event {
+                        if let Some(writer) = command_log.as_mut() {
+                            if let Err(e) = write_game_commands(writer, at, commands) {
+                                log::warn!("GameCommand export failed: {e:#}");
+                                command_log = None;
+                                state.lock().unwrap().event("error", "GameCommand export failed");
+                            }
+                        }
+                    }
                     handle(&mut state.lock().unwrap(), event, at, wishes.hub());
                 }
                 state.lock().unwrap().refresh_counts(false);
             }
         }
     }
+}
+
+/// One JSON object per decrypted command; preserve envelope and payload separately.
+fn write_game_commands(writer: &mut BufWriter<File>, at: u64, commands: &[GameCommand]) -> Result<()> {
+    for command in commands {
+        serde_json::to_writer(&mut *writer, &serde_json::json!({
+            "timestamp_ms": at,
+            "direction": if command.sent { "sent" } else { "received" },
+            "command_id": command.command_id,
+            "header_len": command.header_len,
+            "data_len": command.data_len,
+            "proto_header_base64": BASE64_STANDARD.encode(&command.proto_header),
+            "proto_data_base64": BASE64_STANDARD.encode(&command.proto_data),
+        }))?;
+        writer.write_all(b"\n")?;
+    }
+    if !commands.is_empty() {
+        writer.flush()?;
+    }
+    Ok(())
 }
 
 /// What the monitor does with one sniffer event, minus the UI, uploads and

@@ -129,9 +129,10 @@ class GameVpnService : VpnService() {
         } else {
             ""
         }
+        val commandLogFd = openCommandLog(app.prefs.value)
         val fd = tun.detachFd()
         val resolvers = lp?.let(::resolverList).orEmpty()
-        if (NativeBridge.start(fd, pcap, resolvers) != 0) {
+        if (NativeBridge.start(fd, pcap, resolvers, commandLogFd) != 0) {
             Log.e(TAG, "native start failed")
             stopVpn()
             return
@@ -143,6 +144,25 @@ class GameVpnService : VpnService() {
         NativeBridge.note("info", getString(R.string.event_started, gameDataLabel(app.capture.summary.value)))
         followCapture()
         Log.i(TAG, "VPN up for $GAME_PACKAGE, ipv6=$ipv6, resolvers=$resolvers, recording=${pcap.isNotEmpty()}")
+    }
+
+    /** Local JSONL export, independent of GOOD exports and pcap recording. */
+    private fun openCommandLog(settings: Settings): Int {
+        if (!settings.autoExportGameCommands) return -1
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.ROOT).format(Date())
+        val name = "game-commands-$stamp.jsonl"
+        return runCatching {
+            val uri = requireNotNull(Exports.createInFolder(this, settings, name, "application/x-ndjson"))
+            try {
+                requireNotNull(contentResolver.openFileDescriptor(uri, "w")).use { it.detachFd() }
+            } catch (e: Exception) {
+                runCatching { contentResolver.delete(uri, null, null) }
+                throw e
+            }
+        }.onFailure {
+            Log.w(TAG, "Cannot open GameCommand export", it)
+            NativeBridge.note("error", getString(R.string.game_command_export_error))
+        }.getOrDefault(-1)
     }
 
     /** Keeps the notification on the home screen's state while capture runs. */

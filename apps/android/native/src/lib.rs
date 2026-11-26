@@ -687,7 +687,12 @@ async fn run(
 
 /// Starts the forwarder on `fd`; on an error the tun is closed (dropped), so
 /// the VPN the app just established ends with it.
-fn start(fd: OwnedFd, pcap_path: Option<String>, resolvers: &str) -> anyhow::Result<()> {
+fn start(
+    fd: OwnedFd,
+    pcap_path: Option<String>,
+    resolvers: &str,
+    command_log: Option<File>,
+) -> anyhow::Result<()> {
     let mut running = RUNNING.lock().unwrap();
     if running.is_some() {
         anyhow::bail!("already running");
@@ -703,7 +708,7 @@ fn start(fd: OwnedFd, pcap_path: Option<String>, resolvers: &str) -> anyhow::Res
         network: Network::new(resolvers),
         gate: Mutex::default(),
     });
-    decoder::get().capture_started();
+    decoder::get().capture_started(command_log);
     let (stop, stopped) = oneshot::channel();
     let task_shared = shared.clone();
     let task_tun = tun.clone();
@@ -736,6 +741,7 @@ fn stop() {
         log::warn!("stop: {holders} task(s) still hold the tun; closing it under them");
         release_tun(&running.tun);
     }
+    decoder::get().capture_stopped();
 }
 
 /// Closes the tun under tasks that still hold it, which ends the VPN:
@@ -948,7 +954,7 @@ pub extern "system" fn Java_me_teyvat_app_NativeBridge_setWishSync(
     decoder::get().wishes.sync.set_enabled(on != 0);
 }
 
-/// `NativeBridge.start(fd, pcapPath, resolvers)`: 0 on success, -1 on
+/// `NativeBridge.start(fd, pcapPath, resolvers, commandLogFd)`: 0 on success, -1 on
 /// failure (logged). `resolvers` is a comma-separated address list;
 /// `pcapPath` is empty unless the app records the capture.
 #[unsafe(no_mangle)]
@@ -958,11 +964,18 @@ pub extern "system" fn Java_me_teyvat_app_NativeBridge_start(
     fd: jint,
     pcap_path: JString,
     resolvers: JString,
+    command_log_fd: jint,
 ) -> jint {
     // SAFETY: the app hands over the tun descriptor with `detachFd()`, so it
     // is ours to own and close — owned first, so every failure below closes
     // it (and the VPN ends) instead of leaking it.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: Kotlin detached this descriptor too; -1 means export is disabled.
+    let command_log = if command_log_fd >= 0 {
+        Some(unsafe { File::from_raw_fd(command_log_fd) })
+    } else {
+        None
+    };
     let (Some(path), Some(resolvers)) = (
         java_string(&mut env, &pcap_path),
         java_string(&mut env, &resolvers),
@@ -970,7 +983,7 @@ pub extern "system" fn Java_me_teyvat_app_NativeBridge_start(
         return -1;
     };
     let recording = Some(path).filter(|path| !path.is_empty());
-    match start(fd, recording.clone(), &resolvers) {
+    match start(fd, recording.clone(), &resolvers, command_log) {
         Ok(()) => {
             match recording {
                 Some(path) => log::info!("forwarder started, recording game packets to {path}"),

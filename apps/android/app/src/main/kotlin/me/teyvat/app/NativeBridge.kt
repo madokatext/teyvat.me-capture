@@ -18,9 +18,10 @@ object NativeBridge {
     /**
      * Takes ownership of [fd] (a detached tun descriptor). [resolvers] is the
      * underlying network's DNS servers, comma-separated; [pcapPath] is "" unless
-     * the capture is recorded for a bug report. 0 on success.
+     * the capture is recorded for a bug report. [commandLogFd] is a detached
+     * output descriptor (also owned by native), or -1 when export is off. 0 on success.
      */
-    external fun start(fd: Int, pcapPath: String, resolvers: String): Int
+    external fun start(fd: Int, pcapPath: String, resolvers: String, commandLogFd: Int): Int
 
     /**
      * The underlying network's resolvers now; [newNetwork] when the default

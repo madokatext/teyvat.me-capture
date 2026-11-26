@@ -85,6 +85,7 @@ interface SettingsActions {
     fun openTeyvat()
     fun openActivity()
     fun setRecordCapture(on: Boolean)
+    fun setAutoExportGameCommands(on: Boolean)
     fun openAbout()
     fun setUpdateMode(mode: me.teyvat.app.UpdateMode)
     fun updateInstallNow()
@@ -256,6 +257,11 @@ fun SettingsScreen(
         SwitchRow(
             stringResource(R.string.record_capture), stringResource(R.string.record_capture_line), settings.recordCapture,
             actions::setRecordCapture, icon = R.drawable.ic_bug,
+        )
+        CardDivider()
+        SwitchRow(
+            stringResource(R.string.game_command_export), stringResource(R.string.game_command_export_line), settings.autoExportGameCommands,
+            actions::setAutoExportGameCommands, icon = R.drawable.ic_file_json,
         )
         CardDivider()
         ListRow("Discord", stringResource(R.string.discord_line), R.drawable.ic_discord, onClick = { actions.openUrl(Links.DISCORD) }) { External() }

@@ -181,6 +181,9 @@
     <string name="section_diagnostics">診斷</string>
     <string name="record_capture">錄製擷取</string>
     <string name="record_capture_line">遊戲封包，用於問題回報</string>
+    <string name="game_command_export">自動匯出 GameCommand 記錄</string>
+    <string name="game_command_export_line">下次擷取起，將解碼後的命令儲存至匯出資料夾（JSONL，可能含有敏感資料）</string>
+    <string name="game_command_export_error">無法開啟 GameCommand 匯出檔案</string>
     <string name="about">關於</string>
 
     <!-- Settings › Export -->

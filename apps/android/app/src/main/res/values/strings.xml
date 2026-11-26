@@ -185,6 +185,9 @@
     <string name="section_diagnostics">Diagnostics</string>
     <string name="record_capture">Record capture</string>
     <string name="record_capture_line">Game packets, for a bug report</string>
+    <string name="game_command_export">Auto-export GameCommands</string>
+    <string name="game_command_export_line">From next capture, save decoded commands to the export folder (JSONL, may contain sensitive data)</string>
+    <string name="game_command_export_error">Could not open GameCommand export file</string>
     <string name="about">About</string>
 
     <!-- Settings › Export -->
