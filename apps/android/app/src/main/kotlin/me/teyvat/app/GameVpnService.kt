@@ -39,8 +39,9 @@ import kotlinx.coroutines.launch
 /**
  * A VPN for the game alone: only installed packages in [GAME_PACKAGES] are routed into the tunnel,
  * and the native forwarder sends its traffic on unchanged while copying the
- * game's KCP packets to the decoder (and, when Record capture is on, into a
- * pcap file in the app's files folder).
+ * game's KCP packets to the decoder. When Record capture is on, all IP packets
+ * crossing this game-only VPN are saved in a local pcap file in the app's files folder.
+ * HTTPS contents remain encrypted.
  *
  * Runs as a foreground service (type `systemExempted`, which Android 14+
  * allows for an app holding the VPN consent) whose notification carries the
