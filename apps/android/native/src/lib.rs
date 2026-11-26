@@ -12,10 +12,10 @@
 //! phone's current default network.
 //!
 //! The game's KCP traffic (UDP 22101–22102, both directions) is copied aside
-//! as it passes, unchanged, to the [`decoder`], which builds the account the
-//! app exports, and, when the app records a capture for a bug report, into a
-//! pcap file (`LINKTYPE_RAW`) that `teyvatme --replay-export` reads. Nothing
-//! is altered on the way through.
+//! to the [`decoder`], which builds the account the app exports. When recording
+//! is enabled, all IP packets crossing the game-only tunnel are copied into
+//! a local pcap file (`LINKTYPE_RAW`), independently of the decoder's filter.
+//! HTTPS payloads remain encrypted; recording does not change the traffic.
 //!
 //! Two things sit between the tun and the stack:
 //! - **The TCP gate.** ipstack answers a SYN with a SYN-ACK at once, so a
@@ -280,8 +280,8 @@ impl Syn {
 }
 
 /// The tun file descriptor as the async device `ipstack` reads and writes,
-/// one packet per call, copying game packets to the tee on the way and
-/// holding new SYNs at the gate.
+/// one packet per call, recording all tunnel packets when enabled, copying
+/// KCP packets to the decoder, and holding new SYNs at the gate.
 struct TunDevice {
     fd: Arc<AsyncFd<Tun>>,
     /// The recording's writer, when the app records the capture.
@@ -318,7 +318,9 @@ impl TunDevice {
         })
     }
 
-    fn copy_if_game(&self, packet: &[u8]) {
+    fn copy_packet(&self, packet: &[u8]) {
+        let at = SystemTime::now();
+        record_packet(self.tee.as_ref(), at, packet);
         if is_game_packet(packet) {
             self.shared
                 .stats
@@ -328,11 +330,7 @@ impl TunDevice {
                 .stats
                 .game_bytes
                 .fetch_add(packet.len() as u64, Ordering::Relaxed);
-            let at = SystemTime::now();
             decoder::get().packet(at, packet.to_vec());
-            if let Some(tee) = &self.tee {
-                let _ = tee.send((at, packet.to_vec()));
-            }
         }
     }
 
@@ -353,12 +351,24 @@ impl TunDevice {
                     self.shared.clone(),
                     self.fd.clone(),
                     self.let_in_tx.clone(),
+                    self.tee.as_ref().map(|tee| tee.downgrade()),
                     syn,
                     packet.to_vec(),
                 ));
                 true
             }
         }
+    }
+}
+
+/// Record a tunnel packet without imposing the game decoder's port filter.
+fn record_packet(
+    tee: Option<&mpsc::UnboundedSender<(SystemTime, Vec<u8>)>>,
+    at: SystemTime,
+    packet: &[u8],
+) {
+    if let Some(tee) = tee {
+        let _ = tee.send((at, packet.to_vec()));
     }
 }
 
@@ -399,6 +409,7 @@ async fn open_upstream(
     shared: Arc<Shared>,
     fd: Arc<AsyncFd<Tun>>,
     let_in: mpsc::UnboundedSender<Vec<u8>>,
+    tee: Option<mpsc::WeakUnboundedSender<(SystemTime, Vec<u8>)>>,
     syn: Syn,
     packet: Vec<u8>,
 ) {
@@ -420,10 +431,14 @@ async fn open_upstream(
                 Ok(Err(e)) => log::debug!("tcp connect {target}: {e}"),
                 _ => log::debug!("tcp connect {target}: timed out"),
             }
-            if let Some(reset) = syn.reset()
-                && let Err(e) = write_packet(&fd, &reset).await
-            {
-                log::debug!("tcp reset for {}: {e}", syn.src);
+            if let Some(reset) = syn.reset() {
+                match write_packet(&fd, &reset).await {
+                    Ok(()) => {
+                        let tee = tee.as_ref().and_then(|tee| tee.upgrade());
+                        record_packet(tee.as_ref(), SystemTime::now(), &reset);
+                    }
+                    Err(e) => log::debug!("tcp reset for {}: {e}", syn.src),
+                }
             }
         }
     }
@@ -453,7 +468,7 @@ impl AsyncRead for TunDevice {
                         .packets_out
                         .fetch_add(1, Ordering::Relaxed);
                     let packet = &buf.initialize_unfilled()[..n];
-                    this.copy_if_game(packet);
+                    this.copy_packet(packet);
                     if this.hold_at_gate(packet) {
                         continue;
                     }
@@ -479,7 +494,7 @@ impl AsyncWrite for TunDevice {
             match guard.try_io(|fd| write_fd(fd.as_raw_fd(), packet)) {
                 Ok(Ok(n)) => {
                     this.shared.stats.packets_in.fetch_add(1, Ordering::Relaxed);
-                    this.copy_if_game(packet);
+                    this.copy_packet(packet);
                     return Poll::Ready(Ok(n));
                 }
                 Ok(Err(e)) => return Poll::Ready(Err(e)),
@@ -986,7 +1001,7 @@ pub extern "system" fn Java_me_teyvat_app_NativeBridge_start(
     match start(fd, recording.clone(), &resolvers, command_log) {
         Ok(()) => {
             match recording {
-                Some(path) => log::info!("forwarder started, recording game packets to {path}"),
+                Some(path) => log::info!("forwarder started, recording all game tunnel packets to {path}"),
                 None => log::info!("forwarder started"),
             }
             0
@@ -1289,6 +1304,29 @@ mod tests {
         assert!(is_game_packet(&v6));
         assert!(!is_game_packet(&[0x45, 0]));
         assert!(!is_game_packet(&[]));
+    }
+
+    #[test]
+    fn raw_recording_is_independent_of_decoder_filter() {
+        let (tee, mut packets) = mpsc::unbounded_channel();
+        let at = SystemTime::now();
+        let kcp = ipv4_udp(40000, 22101);
+        let dns = ipv4_udp(40000, 53);
+        let https = syn_packet(
+            "10.0.0.2:40000".parse().unwrap(),
+            "192.0.2.1:443".parse().unwrap(),
+            1,
+            false,
+        );
+        assert!(is_game_packet(&kcp));
+        assert!(!is_game_packet(&dns));
+        assert!(!is_game_packet(&https));
+        for packet in [&kcp, &dns, &https] {
+            record_packet(Some(&tee), at, packet);
+            assert_eq!(packets.try_recv().unwrap(), (at, packet.clone()));
+        }
+        record_packet(None, at, &https);
+        assert!(packets.try_recv().is_err());
     }
 
     fn syn_packet(src: SocketAddr, dst: SocketAddr, seq: u32, ack: bool) -> Vec<u8> {
