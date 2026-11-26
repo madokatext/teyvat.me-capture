@@ -283,9 +283,12 @@ class GameVpnService : VpnService() {
                         this, 3, launch, PendingIntent.FLAG_IMMUTABLE,
                     )
                 }
-                Action.ForceStop -> getString(R.string.home_force_stop) to PendingIntent.getActivity(
-                    this, 4, Links.gameAppInfo(), PendingIntent.FLAG_IMMUTABLE,
-                )
+                Action.ForceStop -> {
+                    val appInfo = Links.gameAppInfo(this) ?: continue
+                    getString(R.string.home_force_stop) to PendingIntent.getActivity(
+                        this, 4, appInfo, PendingIntent.FLAG_IMMUTABLE,
+                    )
+                }
             }
             builder.addAction(Notification.Action.Builder(null as Icon?, label, intent).build())
         }
